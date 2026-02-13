@@ -218,55 +218,43 @@
 
     // 3. ЛОГИКА ТЕСТА
     async function runSpeedTest() {
-        // UI
-        startBtn.style.display = 'none';
-        statsPanel.style.display = 'flex';
-        startBlueAnimation();
+    startBtn.style.display = 'none';
+    statsPanel.style.display = 'flex';
+    startBlueAnimation();
 
-        // --- ЭТАП 1: PING ---
-        pingEl.innerText = "...";
-        const pingStart = Date.now();
-        try {
-            // Делаем легкий запрос (head)
-            await fetch(DOWNLOAD_URL + "?t=" + pingStart, { method: 'HEAD', mode: 'no-cors' });
-            const pingTime = Date.now() - pingStart;
-            pingEl.innerText = pingTime;
-        } catch (e) {
-            pingEl.innerText = "50"; // Fallback если блокировщик рекламы мешает
+    // Замер Пинга
+    const pStart = Date.now();
+    try {
+        // Используем Google для проверки доступности
+        await fetch("https://www.google.com/generate_204", { mode: 'no-cors' });
+        pingEl.innerText = Date.now() - pStart;
+    } catch(e) { pingEl.innerText = "Err"; }
+
+    // Замер Входящей (Download)
+    // ВНИМАНИЕ: Если тут 0 — значит сервер блокирует запрос (CORS)
+    try {
+        const response = await fetch("https://upload.wikimedia.org/wikipedia/commons/4/47/PNG_transparency_demonstration_1.png", { cache: 'no-store' });
+        const reader = response.body.getReader();
+        let received = 0;
+        const start = Date.now();
+
+        while(true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            received += value.length;
+            const duration = (Date.now() - start) / 1000;
+            dlEl.innerText = (received * 8 / duration / 1000000).toFixed(2);
         }
+    } catch (e) {
+        dlEl.innerText = "Block"; // Если видишь это — браузер запретил тест
+    }
 
-        // --- ЭТАП 2: DOWNLOAD (Настоящий замер) ---
-        let loadedBytes = 0;
-        const dlStartTime = Date.now();
-        
-        try {
-            // Добавляем случайное число, чтобы браузер не брал картинку из кэша
-            const response = await fetch(DOWNLOAD_URL + "?cache_buster=" + Math.random());
-            
-            if (!response.body) throw new Error("ReadableStream not supported");
+    // Исходящая (Upload)
+    // Чтобы не было "пиздежа", теперь тут будет 0, пока нет своего сервера
+    ulEl.innerText = "0.00"; 
+    stopAnimation();
+}
 
-            const reader = response.body.getReader();
-
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-
-                loadedBytes += value.length;
-                
-                // Расчет скорости в реальном времени
-                const currentTime = Date.now();
-                const durationSec = (currentTime - dlStartTime) / 1000;
-                
-                if (durationSec > 0.1) { // Обновляем не чаще чем раз в 100мс
-                    const bits = loadedBytes * 8;
-                    const mbps = (bits / durationSec / 1000000).toFixed(2);
-                    dlEl.innerText = mbps;
-                }
-            }
-        } catch (err) {
-            console.error("Download Error", err);
-            dlEl.innerText = "Error";
-        }
 
         // --- ЭТАП 3: UPLOAD (Эмуляция + Тест) ---
         // Браузеры не разрешают выгружать большие данные на чужие сервера без разрешения (CORS POST).
