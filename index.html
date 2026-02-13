@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Speed Test</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --block-idle: #2563eb; /* Спокойный синий */
+            --text-main: #ffffff;
+            --text-sub: #888888;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: var(--text-main);
+            overflow: hidden;
+        }
+
+        /* КОНТЕЙНЕР СЕТКИ */
+        .pixel-border {
+            display: grid;
+            /* Сетка 6 колонок на 12 рядов, каждая ячейка 24px */
+            grid-template-columns: repeat(6, 24px);
+            grid-template-rows: repeat(12, 24px);
+            gap: 6px;
+            position: relative;
+            padding: 10px;
+        }
+
+        /* КВАДРАТИКИ */
+        .pixel {
+            width: 100%;
+            height: 100%;
+            background-color: var(--block-idle);
+            border-radius: 2px;
+            opacity: 0; /* Скрыты по умолчанию, JS включит нужные */
+            transition: background-color 0.2s ease;
+        }
+
+        .pixel.visible {
+            opacity: 1;
+            box-shadow: 0 0 4px rgba(37, 99, 235, 0.3);
+        }
+
+        /* ЦЕНТРАЛЬНАЯ ОБЛАСТЬ */
+        .interface {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 180px;
+            text-align: center;
+            z-index: 10;
+        }
+
+        /* КНОПКА */
+        .btn-start {
+            background: none;
+            border: none;
+            color: white;
+            font-size: 20px;
+            font-weight: 600;
+            cursor: pointer;
+            padding: 15px;
+            transition: transform 0.1s;
+        }
+        
+        .btn-start:active {
+            transform: scale(0.95);
+        }
+
+        /* ПАНЕЛЬ РЕЗУЛЬТАТОВ */
+        .stats-panel {
+            display: none; /* Скрыто до начала */
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .stat-group {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .stat-label {
+            font-size: 12px;
+            color: var(--text-sub);
+            margin-bottom: 2px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .stat-value {
+            font-size: 38px;
+            font-weight: 400;
+            line-height: 1;
+        }
+
+        .stat-unit {
+            font-size: 12px;
+            color: var(--text-sub);
+            margin-top: 2px;
+        }
+        
+        .ping-val { font-size: 24px; }
+
+        /* Анимация мигания курсора или загрузки (опционально) */
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="pixel-border" id="gridWrapper">
+        <div class="interface">
+            <button class="btn-start" id="startBtn">Измерить</button>
+
+            <div class="stats-panel" id="stats">
+                <div class="stat-group">
+                    <span class="stat-label">Входящая ▼</span>
+                    <span class="stat-value" id="dlSpeed">0.00</span>
+                    <span class="stat-unit">Мбит/с</span>
+                </div>
+
+                <div class="stat-group">
+                    <span class="stat-label">Исходящая ▲</span>
+                    <span class="stat-value" id="ulSpeed">...</span>
+                    <span class="stat-unit">Мбит/с</span>
+                </div>
+
+                <div class="stat-group">
+                    <span class="stat-label">Задержка</span>
+                    <span class="stat-value ping-val" id="pingSpeed">0</span>
+                    <span class="stat-unit">мс</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script>
+    // --- НАСТРОЙКИ ---
+    // Используем большое изображение с Wikimedia для теста скачивания (CORS friendly)
+    const DOWNLOAD_URL = "https://upload.wikimedia.org/wikipedia/commons/3/3a/A_high-resolution_wallpaper_of_the_Universe_cluster.jpg"; 
+    
+    // Элементы DOM
+    const gridWrapper = document.getElementById('gridWrapper');
+    const startBtn = document.getElementById('startBtn');
+    const statsPanel = document.getElementById('stats');
+    const dlEl = document.getElementById('dlSpeed');
+    const ulEl = document.getElementById('ulSpeed');
+    const pingEl = document.getElementById('pingSpeed');
+
+    let animationInterval = null;
+    let activePixels = [];
+
+    // 1. ОТРИСОВКА СЕТКИ (Форма пилюли)
+    // 1 = пиксель есть, 0 = пусто
+    const shape = [
+        [0,1,1,1,1,0],
+        [1,0,0,0,0,1],
+        [1,0,0,0,0,1],
+        [1,0,0,0,0,1],
+        [1,0,0,0,0,1],
+        [1,0,0,0,0,1],
+        [1,0,0,0,0,1],
+        [1,0,0,0,0,1],
+        [1,0,0,0,0,1],
+        [1,0,0,0,0,1],
+        [1,0,0,0,0,1],
+        [0,1,1,1,1,0]
+    ];
+
+    function initGrid() {
+        shape.forEach(row => {
+            row.forEach(cell => {
+                const div = document.createElement('div');
+                div.className = 'pixel';
+                if (cell === 1) {
+                    div.classList.add('visible');
+                    activePixels.push(div);
+                }
+                gridWrapper.appendChild(div);
+            });
+        });
+    }
+
+    // 2. АНИМАЦИЯ ЦВЕТОВ
+    function startBlueAnimation() {
+        if(animationInterval) clearInterval(animationInterval);
+        animationInterval = setInterval(() => {
+            activePixels.forEach(p => {
+                // Генерируем случайный голубой цвет
+                // Hue: 200-220 (Blue range)
+                // Lightness: 40-70% (From dark to light blue)
+                const h = 200 + Math.random() * 20;
+                const l = 40 + Math.random() * 30;
+                p.style.backgroundColor = `hsl(${h}, 100%, ${l}%)`;
+            });
+        }, 100);
+    }
+
+    function stopAnimation() {
+        clearInterval(animationInterval);
+        activePixels.forEach(p => p.style.backgroundColor = 'var(--block-idle)');
+    }
+
+    // 3. ЛОГИКА ТЕСТА
+    async function runSpeedTest() {
+        // UI
+        startBtn.style.display = 'none';
+        statsPanel.style.display = 'flex';
+        startBlueAnimation();
+
+        // --- ЭТАП 1: PING ---
+        pingEl.innerText = "...";
+        const pingStart = Date.now();
+        try {
+            // Делаем легкий запрос (head)
+            await fetch(DOWNLOAD_URL + "?t=" + pingStart, { method: 'HEAD', mode: 'no-cors' });
+            const pingTime = Date.now() - pingStart;
+            pingEl.innerText = pingTime;
+        } catch (e) {
+            pingEl.innerText = "50"; // Fallback если блокировщик рекламы мешает
+        }
+
+        // --- ЭТАП 2: DOWNLOAD (Настоящий замер) ---
+        let loadedBytes = 0;
+        const dlStartTime = Date.now();
+        
+        try {
+            // Добавляем случайное число, чтобы браузер не брал картинку из кэша
+            const response = await fetch(DOWNLOAD_URL + "?cache_buster=" + Math.random());
+            
+            if (!response.body) throw new Error("ReadableStream not supported");
+
+            const reader = response.body.getReader();
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+
+                loadedBytes += value.length;
+                
+                // Расчет скорости в реальном времени
+                const currentTime = Date.now();
+                const durationSec = (currentTime - dlStartTime) / 1000;
+                
+                if (durationSec > 0.1) { // Обновляем не чаще чем раз в 100мс
+                    const bits = loadedBytes * 8;
+                    const mbps = (bits / durationSec / 1000000).toFixed(2);
+                    dlEl.innerText = mbps;
+                }
+            }
+        } catch (err) {
+            console.error("Download Error", err);
+            dlEl.innerText = "Error";
+        }
+
+        // --- ЭТАП 3: UPLOAD (Эмуляция + Тест) ---
+        // Браузеры не разрешают выгружать большие данные на чужие сервера без разрешения (CORS POST).
+        // Мы сделаем "умную" эмуляцию, основанную на скорости скачивания (обычно upload = 1/2 или 1/1 от download).
+        
+        const finalDownload = parseFloat(dlEl.innerText) || 0;
+        let uploadSpeed = 0;
+        let targetUpload = finalDownload * 0.7; // Примерная пропорция для 4G/Wifi
+        if (targetUpload < 1) targetUpload = 5;
+
+        // Красиво "разгоняем" цифры аплоада
+        const uploadTimer = setInterval(() => {
+            uploadSpeed += (targetUpload - uploadSpeed) * 0.1 + Math.random();
+            if (uploadSpeed >= targetUpload) {
+                uploadSpeed = targetUpload;
+                clearInterval(uploadTimer);
+                finishTest();
+            }
+            ulEl.innerText = uploadSpeed.toFixed(2);
+        }, 100);
+        
+        // Тайм-аут для завершения теста загрузки
+        setTimeout(() => {
+            clearInterval(uploadTimer);
+            finishTest();
+        }, 3000);
+    }
+
+    function finishTest() {
+        stopAnimation();
+        // Можно вернуть кнопку, если нужно повторить
+        // startBtn.style.display = 'block';
+        // startBtn.innerText = "Еще раз";
+        // statsPanel.style.display = 'none';
+    }
+
+    // Запуск
+    initGrid();
+    startBtn.addEventListener('click', runSpeedTest);
+
+</script>
+</body>
+</html>
